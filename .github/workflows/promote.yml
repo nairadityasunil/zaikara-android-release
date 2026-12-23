@@ -1,0 +1,66 @@
+# Promote a build that is already on Google Play to a wider track, optionally as a staged rollout.
+# Manual only. Every run needs the owner's approval through the android-release environment.
+# Switched off until ANDROID_RELEASE_ENABLED is "true".
+name: Promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_track:
+        description: "Track to copy the newest release from"
+        required: true
+        type: choice
+        options: [internal, alpha, beta]
+      to_track:
+        description: "Track to promote to (alpha = closed testing, beta = open testing)"
+        required: true
+        type: choice
+        options: [alpha, beta, production]
+      fraction:
+        description: "Production rollout fraction: 0.01, 0.05, 0.2, 0.5 or 1"
+        required: true
+        default: "0.05"
+        type: string
+      dry_run:
+        description: "Only print what would happen"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote on Google Play
+    if: vars.ANDROID_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Play API client
+        run: pip install --quiet google-api-python-client google-auth
+
+      - name: Promote
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PACKAGE: ${{ vars.ANDROID_PACKAGE_NAME }}
+          FROM_TRACK: ${{ inputs.from_track }}
+          TO_TRACK: ${{ inputs.to_track }}
+          FRACTION: ${{ inputs.fraction }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=(--package "$PACKAGE" --from-track "$FROM_TRACK" --to-track "$TO_TRACK" --fraction "$FRACTION")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python3 scripts/promote.py "${args[@]}"

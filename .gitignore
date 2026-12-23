@@ -1,0 +1,30 @@
+# Signing material and credentials: never commit
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore*
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+play-*.json
+*.env
+.env*
+!.env.example
+
+# Build output
+build/
+dist/
+*.aab
+*.apk
+node_modules/
+.gradle/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+__pycache__/
+*.pyc

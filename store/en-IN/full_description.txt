@@ -1,0 +1,19 @@
+Zaikara is the staff and owner app for cafes and restaurants that take orders by QR code.
+
+Waiters
+- See new orders the moment guests place them, accept items, serve tables and print bills
+- Sign in once, then just enter your PIN
+- Get a notification for new orders and service requests, even when the app is closed
+
+Kitchen
+- A live queue of tickets to start and serve
+- Screen stays awake and plays a sound for each new order
+
+Cafe managers and owners
+- Run your cafe console: menu, tables, staff, discounts and reports
+- Admin sign-in with your email and password
+
+Set up the app once on the first screen: choose Admin, Cafe portal, Waiter or Kitchen, then enter your cafe details.
+Your PIN is never stored on the phone.
+
+Zaikara needs an internet connection.

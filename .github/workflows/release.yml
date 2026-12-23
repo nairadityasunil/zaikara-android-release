@@ -1,0 +1,210 @@
+# Release: tag in zaikara-android -> signed AAB/APK -> GitHub Release -> Google Play INTERNAL track.
+#
+# Triggers:
+#   repository_dispatch  type "android-release", client_payload { tag, sha }   (sent by zaikara-android on tag push)
+#   workflow_dispatch    input "tag" (a tag that already exists in the app repo)
+#
+# The build/publish jobs are OFF until the repository variable ANDROID_RELEASE_ENABLED is "true"
+# (needs: buildable app repo, first manual Play upload, secrets in the android-release environment).
+# Untrusted values (tag text) are only ever passed through env vars, never interpolated into scripts.
+name: Release
+
+on:
+  repository_dispatch:
+    types: [android-release]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag in the app repo to release, e.g. android-v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.event.client_payload.tag || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  APP_REPO: ${{ vars.ANDROID_APP_REPO || 'nairadityasunil/zaikara-android' }}
+
+jobs:
+  plan:
+    name: Validate tag and compute version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      version_code: ${{ steps.v.outputs.version_code }}
+      enabled: ${{ steps.v.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          RAW_TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+          RUN_NUMBER: ${{ github.run_number }}
+          ENABLED: ${{ vars.ANDROID_RELEASE_ENABLED }}
+        run: |
+          set -euo pipefail
+          version="$(bash scripts/parse-tag.sh "$RAW_TAG")"
+          code="$(bash scripts/version-code.sh "$RUN_NUMBER")"
+          {
+            echo "tag=$RAW_TAG"
+            echo "version=$version"
+            echo "version_code=$code"
+            echo "enabled=$([ "$ENABLED" = "true" ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release plan: tag=$RAW_TAG version=$version versionCode=$code enabled=${ENABLED:-false}"
+
+  build:
+    name: Build and sign
+    needs: plan
+    if: needs.plan.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets exist (names only)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: bash scripts/verify-env.sh ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_SERVICES_JSON_BASE64
+
+      - name: Check out the app at the exact tag
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.APP_REPO }}
+          ref: refs/tags/${{ needs.plan.outputs.tag }}
+          token: ${{ secrets.APP_REPO_READ_TOKEN || github.token }}
+          path: app
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Confirm tag matches the app's package version
+        working-directory: app
+        env:
+          EXPECTED: ${{ needs.plan.outputs.version }}
+        run: |
+          actual="$(node -p "require('./package.json').version")"
+          if [ "$actual" != "$EXPECTED" ]; then
+            echo "package.json version ($actual) does not match tag version ($EXPECTED)" >&2
+            exit 1
+          fi
+
+      - name: Install dependencies and sync Capacitor
+        working-directory: app
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Add Firebase config and signing key (written to runner temp, never committed)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/android/app/google-services.json
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed AAB and APK
+        working-directory: app/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_NAME: ${{ needs.plan.outputs.version }}
+          VERSION_CODE: ${{ needs.plan.outputs.version_code }}
+        run: |
+          ./gradlew --no-daemon bundleRelease assembleRelease \
+            -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE"
+
+      - name: Verify the APK signature
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          apk="$(ls app/android/app/build/outputs/apk/release/*.apk | head -n1)"
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$apk"
+
+      - name: Collect artifacts and checksums
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp app/android/app/build/outputs/bundle/release/*.aab "out/zaikara-$VERSION.aab"
+          cp app/android/app/build/outputs/apk/release/*.apk "out/zaikara-$VERSION.apk"
+          (cd out && sha256sum * > SHA256SUMS)
+          cat out/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release-${{ needs.plan.outputs.version }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Remove key material from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks" app/android/app/google-services.json
+
+  publish:
+    name: GitHub Release and Play internal track
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: android-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release-${{ needs.plan.outputs.version }}
+          path: out
+
+      - name: Create the GitHub Release (skipped if it already exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; not recreating"
+          else
+            gh release create "$TAG" out/* --title "Zaikara Android $VERSION" \
+              --notes "Signed build $VERSION. Verify downloads with SHA256SUMS." \
+              $( [[ "$VERSION" == *-* ]] && echo --prerelease )
+          fi
+
+      - name: Upload the bundle to Play (internal track)
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ vars.ANDROID_PACKAGE_NAME }}
+          releaseFiles: out/zaikara-${{ needs.plan.outputs.version }}.aab
+          track: internal
+          # "draft" until the app has completed its first review; set the variable to "completed" afterwards.
+          status: ${{ vars.ANDROID_PLAY_STATUS || 'draft' }}

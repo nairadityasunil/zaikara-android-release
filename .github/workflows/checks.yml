@@ -1,0 +1,68 @@
+# Cheap checks for this repo itself: script syntax and unit-style tests of the version helpers.
+# Runs on pushes and pull requests but uses NO secrets and never `pull_request_target`.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Scripts and tag/version rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell syntax
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+
+      - name: Tag parsing accepts good tags and rejects bad ones
+        run: |
+          set -e
+          [ "$(bash scripts/parse-tag.sh android-v1.2.3)" = "1.2.3" ]
+          [ "$(bash scripts/parse-tag.sh android-v0.1.0-rc.1)" = "0.1.0-rc.1" ]
+          for bad in v1.2.3 android-1.2.3 android-v1.2 android-v1.2.3.4 android-v1.2.3-alpha "android-v1.2.3 " ""; do
+            if bash scripts/parse-tag.sh "$bad" >/dev/null 2>&1; then
+              echo "tag '$bad' should have been rejected"; exit 1
+            fi
+          done
+
+      - name: versionCode is run number plus offset and rejects bad input
+        run: |
+          set -e
+          [ "$(bash scripts/version-code.sh 5)" = "1005" ]
+          [ "$(bash scripts/version-code.sh 5 0)" = "5" ]
+          if bash scripts/version-code.sh abc >/dev/null 2>&1; then echo "should reject"; exit 1; fi
+          if bash scripts/version-code.sh 2100000000 1000 >/dev/null 2>&1; then echo "should reject overflow"; exit 1; fi
+
+      - name: verify-env reports names only
+        run: |
+          set -e
+          FOO=1 bash scripts/verify-env.sh FOO
+          if out=$(BAR_SECRET= bash scripts/verify-env.sh BAR_SECRET 2>&1); then echo "should fail"; exit 1; fi
+          echo "$out" | grep -q "BAR_SECRET"
+
+  no-secrets-committed:
+    name: Block committed signing material
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for keystores, service accounts and google-services.json
+        run: |
+          found=$(git ls-files | grep -Ei '\.(jks|keystore|p12|pem|aab|apk)$|google-services\.json|service-account.*\.json|play-.*\.json' || true)
+          if [ -n "$found" ]; then
+            echo "Forbidden files are tracked:"; echo "$found"; exit 1
+          fi
+          echo "none found"
