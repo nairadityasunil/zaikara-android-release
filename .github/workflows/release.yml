@@ -88,7 +88,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24 # the Capacitor CLI in the app repo requires Node >= 24
           cache: npm
           cache-dependency-path: app/package-lock.json
 
@@ -144,7 +144,9 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           apk="$(ls app/android/app/build/outputs/apk/release/*.apk | head -n1)"
-          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$apk"
+          # Runners have several build-tools versions installed: use the newest one only.
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+          "$apksigner" verify --print-certs "$apk"
 
       - name: Collect artifacts and checksums
         env:
