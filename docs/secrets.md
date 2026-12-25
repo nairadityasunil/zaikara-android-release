@@ -15,7 +15,7 @@ All live in the GitHub Environment **`android-release`** of this repo (required 
 Repository **variables** (not secret): `ANDROID_RELEASE_ENABLED` (`true` to switch the build/sign/upload jobs on),
 `ANDROID_APP_REPO` (default `nairadityasunil/zaikara-android`), `ANDROID_PACKAGE_NAME` (the permanent application id).
 
-Backend (Render, not this repo): `FIREBASE_SERVICE_ACCOUNT_JSON`.
+Backend (Render, not this repo): `FCM_SERVICE_ACCOUNT_KEY`.
 
 ## Rules
 - Back up the keystore and its passwords offline (password manager). Losing the upload key is recoverable only through Play support.
