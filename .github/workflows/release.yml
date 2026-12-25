@@ -75,7 +75,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: bash scripts/verify-env.sh ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_SERVICES_JSON_BASE64
+        run: bash scripts/verify-env.sh ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
 
       - name: Check out the app at the exact tag
         uses: actions/checkout@v4
@@ -88,7 +88,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24 # the Capacitor CLI in the app repo requires Node >= 24
           cache: npm
           cache-dependency-path: app/package-lock.json
 
@@ -123,7 +123,11 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/android/app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/android/app/google-services.json
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 is not set: this build has no push notifications"
+          fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
 
@@ -144,16 +148,23 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           apk="$(ls app/android/app/build/outputs/apk/release/*.apk | head -n1)"
-          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$apk"
+          # Runners have several build-tools versions installed: use the newest one only.
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+          "$apksigner" verify --print-certs "$apk"
 
-      - name: Collect artifacts and checksums
+      - name: Collect artifacts, update feed and checksums
         env:
           VERSION: ${{ needs.plan.outputs.version }}
+          VERSION_CODE: ${{ needs.plan.outputs.version_code }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
           set -euo pipefail
           mkdir -p out
           cp app/android/app/build/outputs/bundle/release/*.aab "out/zaikara-$VERSION.aab"
           cp app/android/app/build/outputs/apk/release/*.apk "out/zaikara-$VERSION.apk"
+          bash scripts/make-feed.sh "out/zaikara-$VERSION.apk" "$VERSION" "$VERSION_CODE" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/zaikara-$VERSION.apk" \
+            "Zaikara $VERSION" > out/latest.json
           (cd out && sha256sum * > SHA256SUMS)
           cat out/SHA256SUMS
 
@@ -169,7 +180,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/upload.jks" app/android/app/google-services.json
 
   publish:
-    name: GitHub Release and Play internal track
+    name: GitHub Release (and Play internal track when enabled)
     needs: [plan, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -200,6 +211,7 @@ jobs:
           fi
 
       - name: Upload the bundle to Play (internal track)
+        if: vars.ANDROID_PLAY_ENABLED == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
