@@ -46,6 +46,14 @@ jobs:
           if bash scripts/version-code.sh abc >/dev/null 2>&1; then echo "should reject"; exit 1; fi
           if bash scripts/version-code.sh 2100000000 1000 >/dev/null 2>&1; then echo "should reject overflow"; exit 1; fi
 
+      - name: Update feed has the fields the app reads
+        run: |
+          set -e
+          printf 'apk' > a.apk
+          bash scripts/make-feed.sh a.apk 1.2.0 1006 https://example.test/a.apk "Zaikara 1.2.0" \
+            | python3 -c 'import json,sys,hashlib; f=json.load(sys.stdin); assert f["build"]==1006 and f["version"]=="1.2.0" and f["sha256"]==hashlib.sha256(b"apk").hexdigest() and f["url"].startswith("https://")'
+          if bash scripts/make-feed.sh a.apk 1.2.0 x https://example.test/a.apk n >/dev/null 2>&1; then echo "should reject"; exit 1; fi
+
       - name: verify-env reports names only
         run: |
           set -e

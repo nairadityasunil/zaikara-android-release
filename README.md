@@ -15,7 +15,8 @@ publishes tagged versions of it.
 tag android-vX.Y.Z in zaikara-android
   -> repository_dispatch (tag, sha) to this repo
   -> release.yml: validate tag, versionCode, build signed AAB/APK, verify signature,
-                  GitHub Release (APK, AAB, SHA256SUMS), upload to Play INTERNAL track
+                 GitHub Release (APK, AAB, latest.json, SHA256SUMS); Play upload only if ANDROID_PLAY_ENABLED=true
+  -> installed apps read releases/latest/download/latest.json and offer the update in the app
   -> promote.yml (manual, owner approval): internal -> closed -> production (1/5/20/50/100 %)
 ```
 

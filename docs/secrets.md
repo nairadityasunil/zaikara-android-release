@@ -21,3 +21,10 @@ Backend (Render, not this repo): `FIREBASE_SERVICE_ACCOUNT_JSON`.
 - Back up the keystore and its passwords offline (password manager). Losing the upload key is recoverable only through Play support.
 - Rotate `APP_REPO_READ_TOKEN` and the Play service account yearly or when someone leaves.
 - Secrets are never echoed in logs; `scripts/verify-env.sh` prints names only.
+
+## Direct installs and in-app updates
+
+- `ANDROID_PLAY_ENABLED` (variable): `true` also uploads to Google Play. Leave unset to publish only the GitHub release.
+- The signing key in `ANDROID_KEYSTORE_BASE64` is what lets an installed app accept an update. If it is lost, directly
+  installed phones can never update and must reinstall. Keep an offline copy.
+- A version with `-rc` in it is a pre-release and is not offered to installed apps.
